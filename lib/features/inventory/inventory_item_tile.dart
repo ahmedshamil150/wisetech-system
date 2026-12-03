@@ -47,7 +47,7 @@ class InventoryItemTile extends StatelessWidget {
             backgroundColor: context.colors.tintBlue,
             child: Icon(
               inventoryKindIcon(item.kind),
-              color: Theme.of(context).colorScheme.primary,
+              color: context.colors.brandText,
             ),
           ),
           title: Text(
@@ -62,39 +62,49 @@ class InventoryItemTile extends StatelessWidget {
             children: [
               Text(item.title, style: TextStyle(fontSize: phone ? 12 : 13)),
               const SizedBox(height: 4),
-              Row(
-                children: [
-                  if (groupTag != null) ...[
-                    _GroupTag(label: groupTag!),
-                    const SizedBox(width: 6),
-                  ],
-                  StatusChip(status: item.displayStatus),
-                  if (item.kind == 'probe') ...[
-                    const SizedBox(width: 6),
-                    _probeBadge(context, item),
-                  ],
-                  if (item.kind == 'part' && _partIsMoved(item)) ...[
-                    const SizedBox(width: 6),
-                    _movedBadge(context),
-                  ],
-                  if (item.needsReview) ...[
-                    const SizedBox(width: 6),
-                    _reviewDot(context, item),
-                  ],
-                  const SizedBox(width: 6),
-                  FlagDot(targetKey: flagItemKey(item.kind, item.id)),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      '${item.location}${item.date == null ? '' : ' · ${item.date}'}',
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: phone ? 11.5 : 12,
-                        color: Theme.of(context).colorScheme.outline,
-                      ),
+              LayoutBuilder(
+                builder: (context, constraints) {
+                  final chips = Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      if (groupTag != null) _GroupTag(label: groupTag!),
+                      StatusChip(status: item.displayStatus),
+                      if (item.kind == 'probe') _probeBadge(context, item),
+                      if (item.kind == 'part' && _partIsMoved(item))
+                        _movedBadge(context),
+                      if (item.needsReview) _reviewDot(context, item),
+                      FlagDot(targetKey: flagItemKey(item.kind, item.id)),
+                    ],
+                  );
+                  final place = Text(
+                    '${item.location}${item.date == null ? '' : ' · ${item.date}'}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: phone ? 11.5 : 12,
+                      color: Theme.of(context).colorScheme.outline,
                     ),
-                  ),
-                ],
+                  );
+                  // A long status pill plus the probe badge does not fit
+                  // beside the location on a narrow phone tile. Wrap the
+                  // chips and drop the location to its own line instead of
+                  // letting the row overflow.
+                  if (constraints.maxWidth < 330) {
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [chips, const SizedBox(height: 4), place],
+                    );
+                  }
+                  return Row(
+                    children: [
+                      Expanded(flex: 3, child: chips),
+                      const SizedBox(width: 8),
+                      Flexible(flex: 2, child: place),
+                    ],
+                  );
+                },
               ),
             ],
           ),
@@ -117,9 +127,9 @@ Widget _probeBadge(BuildContext context, InventoryItem item) {
   // or independent. The status chip carries the location (With Customer,
   // With Workshop, Basement, In Stock, etc.).
   final (label, color) = item.assignedMachineId != null
-      ? ('With machine', Theme.of(context).colorScheme.primary)
+      ? ('With machine', context.colors.brandText)
       : item.boxId != null
-      ? ('In box', context.colors.tintBlue)
+      ? ('In box', context.colors.info)
       : ('Independent', context.colors.success);
   if (label.isEmpty) return const SizedBox.shrink();
   return Container(
@@ -150,9 +160,9 @@ class _GroupTag extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final color = switch (label) {
-      'Workshop' => const Color(0xFF9A5A00),
+      'Workshop' => context.colors.warning,
       'Missing' || 'Missing items' => Theme.of(context).colorScheme.error,
-      'Basement' => const Color(0xFF1565C0),
+      'Basement' => context.colors.brandText,
       _ => Theme.of(context).colorScheme.outline,
     };
     return Container(

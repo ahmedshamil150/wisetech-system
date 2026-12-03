@@ -1877,15 +1877,19 @@ Future<void> putProbeInBox(
   }
   final boxName = (box['name'] ?? '').toString();
   final from = probe.location;
-  await _db
-      .from('probes')
-      .update({
-        'box_id': box['id'],
-        'assigned_machine_id': null,
-        'status': 'Available',
-        'current_location': boxName,
-      })
-      .eq('id', probe.id);
+  final adoptBatch =
+      probe.batch == 'BATCH-OLD' ? await _currentLiveBatchId() : null;
+  await _writeWithOptionalBatch(
+    table: 'probes',
+    id: probe.id,
+    batchId: adoptBatch,
+    values: {
+      'box_id': box['id'],
+      'assigned_machine_id': null,
+      'status': 'Available',
+      'current_location': boxName,
+    },
+  );
   await _db.from('movements').insert({
     'movement_type': 'Box',
     'movement_date': movementToday(),
@@ -1906,10 +1910,17 @@ Future<void> takeProbeOutOfBox(InventoryItem probe) async {
   }
   final from = probe.location;
   final to = defaultLocationFor('Available');
-  await _db
-      .from('probes')
-      .update({'box_id': null, 'current_location': to})
-      .eq('id', probe.id);
+  final adoptBatch =
+      probe.batch == 'BATCH-OLD' ? await _currentLiveBatchId() : null;
+  await _writeWithOptionalBatch(
+    table: 'probes',
+    id: probe.id,
+    batchId: adoptBatch,
+    values: {
+      'box_id': null,
+      'current_location': to,
+    },
+  );
   await _db.from('movements').insert({
     'movement_type': 'Unbox',
     'movement_date': movementToday(),
@@ -1926,6 +1937,55 @@ String _itemTableFor(String kind) => switch (kind) {
   'printer' => 'printers',
   _ => 'parts',
 };
+
+/// The batch newly-entered stock belongs to: the current batch setting, or
+/// else the newest live batch. An imported BATCH-OLD row that is moved into
+/// live use adopts it, so the Inventory page's batch filter cannot leave it
+/// hidden on the old side for ever.
+Future<int?> _currentLiveBatchId() async {
+  final setting = await _db
+      .from('app_settings')
+      .select('value')
+      .eq('key', 'current_batch_id')
+      .limit(1);
+  final fromSetting =
+      setting.isEmpty ? null : int.tryParse('${setting.first['value']}');
+  if (fromSetting != null && fromSetting != kOldBatchId) return fromSetting;
+  final rows = await _db
+      .from('batches')
+      .select('id')
+      .neq('code', 'BATCH-OLD')
+      .order('id', ascending: false)
+      .limit(1);
+  if (rows.isEmpty) return null;
+  return rows.first['id'] as int;
+}
+
+/// Writes [values] to one row, adding `batch_id` when [batchId] is set.
+///
+/// The serial rule allows the same serial once per side. An old-side row
+/// whose serial is already active on the current side therefore cannot
+/// join a live batch. That data conflict must not break detaching, boxing
+/// or fitting the item: the write is retried without the batch, so the
+/// action succeeds and nothing is changed or deleted. The row simply stays
+/// on the old side for a human to resolve.
+Future<void> _writeWithOptionalBatch({
+  required String table,
+  required int id,
+  required Map<String, dynamic> values,
+  int? batchId,
+}) async {
+  if (batchId == null) {
+    await _db.from(table).update(values).eq('id', id);
+    return;
+  }
+  try {
+    await _db.from(table).update({...values, 'batch_id': batchId}).eq('id', id);
+  } on PostgrestException catch (error) {
+    if (error.code != '23505') rethrow;
+    await _db.from(table).update(values).eq('id', id);
+  }
+}
 
 /// Puts a probe, printer or part onto one of our own machines. It becomes
 /// With Machine at the machine's location; a probe leaves its box, and an
@@ -1955,19 +2015,22 @@ Future<void> attachItemToMachine(
   final machineBatch = rows[0]?['batch_id'];
   final itemBatch = rows[1]?['batch_id'];
   final adoptBatch = itemBatch == kOldBatchId &&
-      machineBatch is int &&
-      machineBatch != kOldBatchId;
+          machineBatch is int &&
+          machineBatch != kOldBatchId
+      ? machineBatch
+      : null;
 
-  await _db
-      .from(table)
-      .update({
-        if (item.kind == 'probe') 'box_id': null,
-        'assigned_machine_id': machine.id,
-        'status': 'With Machine',
-        'current_location': to,
-        if (adoptBatch) 'batch_id': machineBatch,
-      })
-      .eq('id', item.id);
+  await _writeWithOptionalBatch(
+    table: table,
+    id: item.id,
+    batchId: adoptBatch,
+    values: {
+      if (item.kind == 'probe') 'box_id': null,
+      'assigned_machine_id': machine.id,
+      'status': 'With Machine',
+      'current_location': to,
+    },
+  );
   await _db.from('movements').insert({
     'movement_type': 'Attach',
     'movement_date': movementToday(),
@@ -1993,15 +2056,19 @@ Future<void> detachItemFromMachine(InventoryItem item) async {
   }
   final from = item.location;
   final to = defaultLocationFor('Available');
-  await _db
-      .from(_itemTableFor(item.kind))
-      .update({
-        if (item.kind == 'probe') 'box_id': null,
-        'assigned_machine_id': null,
-        'status': 'Available',
-        'current_location': to,
-      })
-      .eq('id', item.id);
+  final adoptBatch =
+      item.batch == 'BATCH-OLD' ? await _currentLiveBatchId() : null;
+  await _writeWithOptionalBatch(
+    table: _itemTableFor(item.kind),
+    id: item.id,
+    batchId: adoptBatch,
+    values: {
+      if (item.kind == 'probe') 'box_id': null,
+      'assigned_machine_id': null,
+      'status': 'Available',
+      'current_location': to,
+    },
+  );
   await _db.from('movements').insert({
     'movement_type': 'Detach',
     'movement_date': movementToday(),
@@ -2038,15 +2105,19 @@ Future<void> placeProbeInStock(InventoryItem probe) async {
   }
   final from = probe.location;
   final to = defaultLocationFor('Available');
-  await _db
-      .from('probes')
-      .update({
-        'assigned_machine_id': null,
-        'box_id': null,
-        'status': 'Available',
-        'current_location': to,
-      })
-      .eq('id', probe.id);
+  final adoptBatch =
+      probe.batch == 'BATCH-OLD' ? await _currentLiveBatchId() : null;
+  await _writeWithOptionalBatch(
+    table: 'probes',
+    id: probe.id,
+    batchId: adoptBatch,
+    values: {
+      'assigned_machine_id': null,
+      'box_id': null,
+      'status': 'Available',
+      'current_location': to,
+    },
+  );
   await _db.from('movements').insert({
     'movement_type': 'Placement',
     'movement_date': movementToday(),
@@ -2082,14 +2153,37 @@ List<InventoryItem> boxAddCandidates(
 
 /// Deletes an empty box; probes still in it go back to company stock.
 Future<void> deleteProbeBox(Map<String, dynamic> box) async {
+  final boxId = box['id'] as int;
+  // A probe from the old import batch would otherwise be left in BATCH-OLD
+  // and never appear on Inventory again once the box is gone.
+  final liveBatch = await _currentLiveBatchId();
+  if (liveBatch != null) {
+    final oldRows = await _db
+        .from('probes')
+        .select('id')
+        .eq('box_id', boxId)
+        .eq('batch_id', kOldBatchId);
+    for (final row in oldRows) {
+      // A serial already active on the current side cannot move; the
+      // box still empties and that probe is simply left for a human.
+      try {
+        await _db
+            .from('probes')
+            .update({'batch_id': liveBatch})
+            .eq('id', row['id'] as int);
+      } on PostgrestException catch (error) {
+        if (error.code != '23505') rethrow;
+      }
+    }
+  }
   await _db
       .from('probes')
       .update({
         'box_id': null,
         'current_location': defaultLocationFor('Available'),
       })
-      .eq('box_id', box['id'] as int);
-  await _db.from('probe_boxes').delete().eq('id', box['id'] as int);
+      .eq('box_id', boxId);
+  await _db.from('probe_boxes').delete().eq('id', boxId);
 }
 
 // ---------------------------------------------------------------------------

@@ -173,6 +173,7 @@ final inventoryStatusFilterProvider =
 class _InventoryScreenState extends ConsumerState<InventoryScreen> {
   String _query = '';
   String _type = 'Equipment';
+  final TextEditingController _searchController = TextEditingController();
   // The rest of the filters live in the Filters sheet, all in display
   // form ('' / 'All' / null = off).
   String _status = 'All';
@@ -197,6 +198,33 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen> {
     ref.listenManual(inventoryStatusFilterProvider, (previous, next) {
       if (next != _status) setState(() => _status = next);
     });
+  }
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  /// Wipes the search box and every filter in one tap. Shown inside the
+  /// empty state so a narrowed search can never leave an admin staring at
+  /// "No items match" with no obvious way back.
+  void _clearSearchAndFilters() {
+    _searchController.clear();
+    setState(() {
+      _query = '';
+      _status = 'All';
+      _dateFrom = '';
+      _dateTo = '';
+      _location = '';
+      _batch = '';
+      _vendorId = null;
+      _priceFrom = '';
+      _priceTo = '';
+      _review = '';
+      _flagFilter = '';
+    });
+    ref.read(inventoryStatusFilterProvider.notifier).set('All');
   }
 
   int get _activeFilterCount {
@@ -409,19 +437,28 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen> {
 
   /// A box matches when its name or type matches the search, or when it
   /// holds a probe that does — so searching a serial finds its box too.
+  ///
+  /// The probe inside the box has to pass the same status and Filters-sheet
+  /// checks as every other tab, otherwise this chip would show a probe that
+  /// the Equipment/Probe chips drop — the exact "only in Boxes" confusion.
   bool _boxMatchesQuery(Map<String, dynamic> box, List<InventoryItem> items) {
     if (_query.isEmpty) return true;
     final name = (box['name'] ?? '').toString().toLowerCase();
     final type = (box['probe_type'] ?? '').toString().toLowerCase();
     if (name.contains(_query) || type.contains(_query)) return true;
-    return items.any(
-      (item) =>
-          item.kind == 'probe' &&
-          !item.isSold &&
-          item.boxId == box['id'] &&
-          _matchesQuery(item),
-    );
+    return items.any((item) => _probeShownHere(item, box['id'] as int));
   }
+
+  /// Whether [item] is a probe the current search/filters would show, and it
+  /// sits in [boxId]. One predicate for both the box card and the matching
+  /// probe strip so the two can never disagree.
+  bool _probeShownHere(InventoryItem item, int boxId) =>
+      item.kind == 'probe' &&
+      item.boxId == boxId &&
+      !_isHiddenFromInventory(item) &&
+      _matchesStatus(item) &&
+      _matchesAux(item) &&
+      _matchesQuery(item);
 
   bool _matchesStatus(InventoryItem item) => switch (_status) {
     'All' => true,
@@ -696,6 +733,7 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen> {
               Expanded(
                 child: SearchField(
                   hint: 'Search by code, model or serial',
+                  controller: _searchController,
                   onChanged: (value) =>
                       setState(() => _query = value.trim().toLowerCase()),
                 ),
@@ -830,9 +868,18 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen> {
                             machineAreaRanks: machineAreaRanks,
                           );
                           if (entries.isEmpty) {
-                            return const EmptyState(
+                            final narrowed =
+                                _query.isNotEmpty || _activeFilterCount > 0;
+                            return EmptyState(
                               icon: Icons.inventory_2_outlined,
-                              message: 'No items match this filter.',
+                              message: narrowed
+                                  ? 'No items match this search or filter.'
+                                  : 'Nothing in this list yet.',
+                              actionLabel: narrowed
+                                  ? 'Clear search and filters'
+                                  : null,
+                              onAction:
+                                  narrowed ? _clearSearchAndFilters : null,
                             );
                           }
                           return AppRefresh(
@@ -965,27 +1012,48 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen> {
       ),
       data: (rows) {
         // Searching a serial or model shows the probe itself right here —
-        // no need to open each box to find it.
-        final matchingProbes = _query.isEmpty
+        // no need to open each box to find it. It obeys the same status and
+        // Filters-sheet checks as the Equipment/Probe chips, so this tab can
+        // never be the only place a probe appears.
+        //
+        // A legacy serial can exist twice (an imported row plus a current
+        // one). The current row wins, so one physical probe is one tile.
+        final matches = _query.isEmpty
             ? const <InventoryItem>[]
-            : (items
+            : items
                   .where(
                     (item) =>
                         item.kind == 'probe' &&
-                        !item.isSold &&
+                        !_isHiddenFromInventory(item) &&
+                        _matchesStatus(item) &&
+                        _matchesAux(item) &&
                         _matchesQuery(item),
                   )
-                  .toList()
-                ..sort(_newestFirst));
+                  .toList();
+        final byProbe = <String, InventoryItem>{};
+        for (final item in matches) {
+          final serial = (item.serial ?? '').trim().toUpperCase();
+          final key = serial.isEmpty ? item.key : 'serial:$serial';
+          final previous = byProbe[key];
+          if (previous == null ||
+              (previous.batch == 'BATCH-OLD' && item.batch != 'BATCH-OLD')) {
+            byProbe[key] = item;
+          }
+        }
+        final matchingProbes = byProbe.values.toList()..sort(_newestFirst);
         final filtered = rows
             .where((box) => _boxMatchesQuery(box, items))
             .toList();
         if (filtered.isEmpty && matchingProbes.isEmpty) {
+          final narrowed = _query.isNotEmpty || _activeFilterCount > 0;
           return EmptyState(
             icon: Icons.inbox_outlined,
-            message: _query.isEmpty
-                ? 'No boxes yet.'
-                : 'No boxes or probes match this search.',
+            message: narrowed
+                ? 'No boxes or probes match this search or filter.'
+                : 'No boxes yet.',
+            actionLabel:
+                narrowed ? 'Clear search and filters' : null,
+            onAction: narrowed ? _clearSearchAndFilters : null,
           );
         }
         return AppRefresh(

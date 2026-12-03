@@ -170,6 +170,8 @@ class EmptyState extends StatelessWidget {
     required this.icon,
     required this.message,
     this.onRetry,
+    this.actionLabel,
+    this.onAction,
   });
 
   final IconData icon;
@@ -178,6 +180,11 @@ class EmptyState extends StatelessWidget {
   /// When set, a "Try again" button appears under the message — a load
   /// that failed or timed out can be retried without leaving the page.
   final VoidCallback? onRetry;
+
+  /// An optional escape hatch under the message, e.g. "Clear search and
+  /// filters" when a narrow filter is why the list is empty.
+  final String? actionLabel;
+  final VoidCallback? onAction;
 
   @override
   Widget build(BuildContext context) {
@@ -199,6 +206,14 @@ class EmptyState extends StatelessWidget {
                 onPressed: onRetry,
                 icon: const Icon(Icons.refresh, size: 18),
                 label: const Text('Try again'),
+              ),
+            ],
+            if (actionLabel != null && onAction != null) ...[
+              const SizedBox(height: 16),
+              OutlinedButton.icon(
+                onPressed: onAction,
+                icon: const Icon(Icons.filter_alt_off_outlined, size: 18),
+                label: Text(actionLabel!),
               ),
             ],
           ],
@@ -226,10 +241,45 @@ class _SearchFieldState extends State<SearchField> {
   static const _delay = Duration(milliseconds: 250);
   Timer? _timer;
 
+  /// The field keeps its own controller when the caller does not pass one,
+  /// so the clear button can empty the box without the page owning state.
+  TextEditingController? _ownController;
+  TextEditingController get _controller =>
+      widget.controller ?? (_ownController ??= TextEditingController());
+
+  @override
+  void initState() {
+    super.initState();
+    _controller.addListener(_onTextChanged);
+  }
+
+  @override
+  void didUpdateWidget(SearchField oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      (oldWidget.controller ?? _ownController)?.removeListener(_onTextChanged);
+      _controller.addListener(_onTextChanged);
+    }
+  }
+
   @override
   void dispose() {
     _timer?.cancel();
+    _controller.removeListener(_onTextChanged);
+    _ownController?.dispose();
     super.dispose();
+  }
+
+  void _onTextChanged() {
+    // Only the clear button's visibility depends on the text, so avoid
+    // rebuilding anything more than this field.
+    if (mounted) setState(() {});
+  }
+
+  void _clear() {
+    _timer?.cancel();
+    _controller.clear();
+    widget.onChanged('');
   }
 
   void _onChanged(String value) {
@@ -242,12 +292,19 @@ class _SearchFieldState extends State<SearchField> {
   @override
   Widget build(BuildContext context) {
     return TextField(
-      controller: widget.controller,
+      controller: _controller,
       onChanged: _onChanged,
       autocorrect: false,
       decoration: InputDecoration(
         hintText: widget.hint,
         prefixIcon: const Icon(Icons.search, size: 20),
+        suffixIcon: _controller.text.isEmpty
+            ? null
+            : IconButton(
+                tooltip: 'Clear search',
+                icon: const Icon(Icons.close, size: 18),
+                onPressed: _clear,
+              ),
         isDense: true,
         contentPadding: const EdgeInsets.symmetric(vertical: 12, horizontal: 12),
       ),

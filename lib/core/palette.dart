@@ -32,6 +32,10 @@ class AppColors {
   Color get tintBlue =>
       isDark ? const Color(0xFF171717) : const Color(0xFFEAF3F8);
 
+  /// Informational teal — "in a box" style badges. Lifts in dark mode so
+  /// the small bold label stays readable on black.
+  Color get info => isDark ? const Color(0xFF6FD3DC) : const Color(0xFF0E7C86);
+
   /// Pale amber card background (the dashboard "needs attention" card).
   Color get warningContainer =>
       isDark ? const Color(0xFF241A08) : const Color(0xFFFFF6E5);
