@@ -855,6 +855,10 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen> {
                 child: _type == 'Boxes'
                     ? _boxesList(context)
                     : items.when(
+                        // A refresh (pull down, or right after a return)
+                        // keeps the list on screen and updates it in place;
+                        // only the first load shows the spinner.
+                        skipLoadingOnReload: true,
                         loading: () =>
                             const Center(child: CircularProgressIndicator()),
                         error: (error, _) => EmptyState(
@@ -936,6 +940,15 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen> {
                     ],
                   ),
                 ),
+              // Quiet refresh line: the list stays readable while new
+              // rows come in after a return or a pull-to-refresh.
+              if (items.isLoading && items.hasValue)
+                const Positioned(
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  child: LinearProgressIndicator(minHeight: 2),
+                ),
             ],
           ),
         ),
@@ -996,8 +1009,11 @@ class _InventoryScreenState extends ConsumerState<InventoryScreen> {
   /// The Boxes chip: every box, its probe type and how many probes are in it.
   Widget _boxesList(BuildContext context) {
     final boxes = ref.watch(probeBoxesProvider);
+    // The live list is enough: boxes are current-side places and a probe
+    // in one is live stock. Reading the imported 7,000-row side here made
+    // opening this chip slow for no extra result.
     final items = ref
-        .watch(allItemsProvider)
+        .watch(inventoryProvider)
         .maybeWhen(data: (rows) => rows, orElse: () => const <InventoryItem>[]);
 
     return boxes.when(
@@ -2308,10 +2324,34 @@ class _ItemDetails extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     // always use the freshest copy so status and location refresh
     // right after a return — both sides of the split, so an item opened
-    // from the Workshop or Branch page refreshes too
-    final all = ref
-        .watch(allItemsProvider)
+    // from the Workshop or Branch page refreshes too.
+    //
+    // Only an old-side or basement row needs the imported stock. Reading
+    // the live list for every other item keeps the first tap instant; the
+    // 7,000 imported rows are not fetched just to open a machine.
+    final live = ref
+        .watch(inventoryProvider)
         .maybeWhen(data: (rows) => rows, orElse: () => const <InventoryItem>[]);
+    // A kit member whose machine is not in the live list (an imported
+    // machine, or a basement machine) still needs the other side to show
+    // its kit. Everything else stays on the live list.
+    final machineId = this.item.assignedMachineId;
+    final needsOld =
+        this.item.batch == 'BATCH-OLD' ||
+        isBasementLocation(this.item.location) ||
+        (machineId != null &&
+            live.isNotEmpty &&
+            !live.any(
+              (other) => other.kind == 'machine' && other.id == machineId,
+            ));
+    final all = needsOld
+        ? ref
+              .watch(allItemsProvider)
+              .maybeWhen(
+                data: (rows) => rows,
+                orElse: () => live,
+              )
+        : live;
     final item = all.firstWhere(
       (i) => i.key == this.item.key,
       orElse: () => this.item,
@@ -2326,12 +2366,7 @@ class _ItemDetails extends ConsumerWidget {
         .toList();
     final isAdmin = ref.watch(isAdminProvider);
     final myId = ref.read(authControllerProvider).currentUser?.id;
-    final linked = ref
-        .watch(allItemsProvider)
-        .maybeWhen(
-          data: (rows) => linkedItems(rows, item),
-          orElse: () => const <InventoryItem>[],
-        );
+    final linked = linkedItems(all, item);
     final boxName = ref
         .watch(probeBoxesProvider)
         .maybeWhen(

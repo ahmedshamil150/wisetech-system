@@ -221,16 +221,49 @@ final workshopItemsProvider = FutureProvider<List<Map<String, dynamic>>>((ref) a
       if (id is int) movedWorkshopKeys.add('$kind:$id');
     }
   }
-  final rows = await fetchAllPages(
-    () => _db
-        .from('machines')
-        .select(
-          'id, machine_id, model, serial_number, status, current_location, '
-          'notes, acquisition_date, purchase_price, vendor_id, condition',
-        )
-        .eq('status', 'With Workshop')
-        .order('id', ascending: false),
-  );
+  const kitCols =
+      'id, internal_id, serial_number, status, current_location, '
+      'notes, acquisition_date, purchase_price, vendor_id, condition, '
+      'assigned_machine_id';
+  // The four tables are independent — load them together so the page
+  // costs one round trip instead of four in a row.
+  final pages = await Future.wait([
+    fetchAllPages(
+      () => _db
+          .from('machines')
+          .select(
+            'id, machine_id, model, serial_number, status, current_location, '
+            'notes, acquisition_date, purchase_price, vendor_id, condition',
+          )
+          .eq('status', 'With Workshop')
+          .order('id', ascending: false),
+    ),
+    fetchAllPages(
+      () => _db
+          .from('probes')
+          .select('$kitCols, model')
+          .inFilter('status', const ['With Workshop', 'With Machine'])
+          .order('id', ascending: false),
+    ),
+    fetchAllPages(
+      () => _db
+          .from('printers')
+          .select('$kitCols, name_model')
+          .inFilter('status', const ['With Workshop', 'With Machine'])
+          .order('id', ascending: false),
+    ),
+    fetchAllPages(
+      () => _db
+          .from('parts')
+          .select('$kitCols, name_model')
+          .inFilter('status', const ['With Workshop', 'With Machine'])
+          .order('id', ascending: false),
+    ),
+  ]);
+  final rows = pages[0];
+  final probeRows = pages[1];
+  final printerRows = pages[2];
+  final partRows = pages[3];
   final workshopMachines = <Map<String, dynamic>>[
     for (final row in rows) {...row, 'kind': 'machine'},
   ];
@@ -245,40 +278,6 @@ final workshopItemsProvider = FutureProvider<List<Map<String, dynamic>>>((ref) a
       movedWorkshopKeys.contains('$kind:${row['id']}') ||
       row['status'] == 'With Workshop' ||
       workshopMachineIds.contains(row['assigned_machine_id']);
-
-  final probeRows = await fetchAllPages(
-    () => _db
-        .from('probes')
-        .select(
-          'id, internal_id, model, serial_number, status, current_location, '
-          'notes, acquisition_date, purchase_price, vendor_id, condition, '
-          'assigned_machine_id',
-        )
-        .inFilter('status', const ['With Workshop', 'With Machine'])
-        .order('id', ascending: false),
-  );
-  final printerRows = await fetchAllPages(
-    () => _db
-        .from('printers')
-        .select(
-          'id, internal_id, name_model, serial_number, status, current_location, '
-          'notes, acquisition_date, purchase_price, vendor_id, condition, '
-          'assigned_machine_id',
-        )
-        .inFilter('status', const ['With Workshop', 'With Machine'])
-        .order('id', ascending: false),
-  );
-  final partRows = await fetchAllPages(
-    () => _db
-        .from('parts')
-        .select(
-          'id, internal_id, name_model, serial_number, status, current_location, '
-          'notes, acquisition_date, purchase_price, vendor_id, condition, '
-          'assigned_machine_id',
-        )
-        .inFilter('status', const ['With Workshop', 'With Machine'])
-        .order('id', ascending: false),
-  );
 
   return [
     ...workshopMachines,
@@ -335,20 +334,27 @@ final branchItemsProvider = FutureProvider<List<Map<String, dynamic>>>((
   const machineCols =
       'id, machine_id, model, serial_number, status, current_location, '
       'notes, acquisition_date, purchase_price, vendor_id, condition';
-  final sentRows = await fetchAllPages(
-    () => _db
-        .from('machines')
-        .select(machineCols)
-        .eq('status', 'With Branch')
-        .order('id', ascending: false),
-  );
-  final locatedRows = await fetchAllPages(
-    () => _db
-        .from('machines')
-        .select(machineCols)
-        .ilike('current_location', '%lahore%')
-        .order('id', ascending: false),
-  );
+  // The two machine lists are independent, and the three kit tables are
+  // independent too: fetch each group together instead of one after the
+  // other, which used to cost a dozen sequential round trips.
+  final machinePages = await Future.wait([
+    fetchAllPages(
+      () => _db
+          .from('machines')
+          .select(machineCols)
+          .eq('status', 'With Branch')
+          .order('id', ascending: false),
+    ),
+    fetchAllPages(
+      () => _db
+          .from('machines')
+          .select(machineCols)
+          .ilike('current_location', '%lahore%')
+          .order('id', ascending: false),
+    ),
+  ]);
+  final sentRows = machinePages[0];
+  final locatedRows = machinePages[1];
   final sentMachines = <Map<String, dynamic>>[
     for (final row in sentRows) {...row, 'kind': 'machine'},
   ];
@@ -371,20 +377,24 @@ final branchItemsProvider = FutureProvider<List<Map<String, dynamic>>>((
         'id, internal_id, serial_number, status, current_location, notes, '
         'acquisition_date, purchase_price, vendor_id, condition, '
         'assigned_machine_id';
-    final statusRows = await fetchAllPages(
-      () => _db
-          .from(table)
-          .select('$cols, $nameColumn')
-          .inFilter('status', const ['With Branch', 'With Machine'])
-          .order('id', ascending: false),
-    );
-    final locatedKit = await fetchAllPages(
-      () => _db
-          .from(table)
-          .select('$cols, $nameColumn')
-          .ilike('current_location', '%lahore%')
-          .order('id', ascending: false),
-    );
+    final pages = await Future.wait([
+      fetchAllPages(
+        () => _db
+            .from(table)
+            .select('$cols, $nameColumn')
+            .inFilter('status', const ['With Branch', 'With Machine'])
+            .order('id', ascending: false),
+      ),
+      fetchAllPages(
+        () => _db
+            .from(table)
+            .select('$cols, $nameColumn')
+            .ilike('current_location', '%lahore%')
+            .order('id', ascending: false),
+      ),
+    ]);
+    final statusRows = pages[0];
+    final locatedKit = pages[1];
     final seen = <int>{};
     final out = <Map<String, dynamic>>[];
     for (final row in [...statusRows, ...locatedKit]) {
@@ -405,12 +415,15 @@ final branchItemsProvider = FutureProvider<List<Map<String, dynamic>>>((
     return out;
   }
 
+  final kits = await Future.wait([
+    kit('probes', 'probe', 'model'),
+    kit('printers', 'printer', 'name_model'),
+    kit('parts', 'part', 'name_model'),
+  ]);
   return [
     ...sentMachines,
     ...locatedMachines,
-    ...await kit('probes', 'probe', 'model'),
-    ...await kit('printers', 'printer', 'name_model'),
-    ...await kit('parts', 'part', 'name_model'),
+    for (final rows in kits) ...rows,
   ];
 });
 
@@ -435,9 +448,14 @@ final missingItemsProvider =
     'part': ('parts', 'internal_id', 'name_model'),
   };
   final out = <Map<String, dynamic>>[];
-  for (final entry in cols.entries) {
-    final kind = entry.key;
-    final (table, codeCol, nameCol) = entry.value;
+  // One request per kind, all at once: the Missing tab and every search
+  // that touches it used to wait for four requests in a row.
+  Future<List<Map<String, dynamic>>> kindRows(
+    String kind,
+    String table,
+    String codeCol,
+    String nameCol,
+  ) async {
     final ids = flagged[kind] ?? const <int>{};
     // machines carry no assigned_machine_id — asking for it would fail
     // the whole request, so each kind asks only for what it has
@@ -461,20 +479,30 @@ final missingItemsProvider =
       );
     } catch (_) {
       // one kind failing never blanks the whole Missing list
-      continue;
+      return const [];
     }
+    final found = <Map<String, dynamic>>[];
     for (final row in rows) {
       // stock sitting at the Lahore branch is not missing — it is on the
       // Branch page, last section, and must stay out of this list and its
       // PDF even when an old audit left a Missing flag on it
       if (_atBranchByLocation(row)) continue;
-      out.add({
+      found.add({
         ...row,
         'kind': kind,
         'code': '${row[codeCol] ?? ''}',
         'name': '${row[nameCol] ?? ''}',
       });
     }
+    return found;
+  }
+
+  final groups = await Future.wait([
+    for (final entry in cols.entries)
+      kindRows(entry.key, entry.value.$1, entry.value.$2, entry.value.$3),
+  ]);
+  for (final group in groups) {
+    out.addAll(group);
   }
   // newest row first across all four kinds, so a freshly flagged item
   // is at the top of the Missing tab (and of its PDF) where it is seen

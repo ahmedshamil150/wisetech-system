@@ -333,6 +333,7 @@ class _GroupCard extends StatelessWidget {
                       fit: BoxFit.cover,
                       width: double.infinity,
                       height: 150,
+                      cacheWidth: 600,
                       errorBuilder: (_, __, ___) => Container(
                         color: colorScheme.surfaceContainerHighest,
                         child: const Icon(Icons.image_outlined, size: 36),

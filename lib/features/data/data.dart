@@ -733,10 +733,15 @@ Future<List<InventoryItem>> _loadInventory(Ref ref) async {
       'catalog_product_id, vendor_id, purchase_price, batches(code)';
   const linked = 'assigned_machine_id, ';
 
-  final batchIds = await ref.watch(currentBatchIdsProvider.future);
+  final batchIdsFuture = ref.watch(currentBatchIdsProvider.future);
+  // The Missing flags only decorate the rows; a failure there must not
+  // hold up (or break) the stock. Both load at the same time instead of
+  // one waiting for the other.
+  final missingKeysFuture = ref
+      .watch(missingItemKeysProvider.future)
+      .then((keys) => keys, onError: (_) => const <String>{});
+  final batchIds = await batchIdsFuture;
   final batchFilter = _currentBatchOrFilter(batchIds);
-
-  final missingKeys = await ref.watch(missingItemKeysProvider.future);
 
   final pages = await Future.wait([
     fetchAllPages(
@@ -774,6 +779,7 @@ Future<List<InventoryItem>> _loadInventory(Ref ref) async {
   final probes = pages[1];
   final printers = pages[2];
   final parts = pages[3];
+  final missingKeys = await missingKeysFuture;
 
   // Map machine id -> status so attached probes/printers show where their
   // machine physically is (e.g. With Customer at IDC).

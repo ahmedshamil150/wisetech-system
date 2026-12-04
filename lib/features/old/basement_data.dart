@@ -57,22 +57,27 @@ final basementItemsProvider = FutureProvider<List<Map<String, dynamic>>>((
         'id, internal_id, serial_number, status, current_location, notes, '
         'acquisition_date, purchase_price, vendor_id, condition, '
         'assigned_machine_id';
-    final byLocation = await fetchAllPages(
-      () => _db
-          .from(table)
-          .select('$cols, $nameColumn')
-          .ilike('current_location', '%basement%')
-          .order('id', ascending: false),
-    );
-    final byMachine = machineIds.isEmpty
-        ? <Map<String, dynamic>>[]
-        : await fetchAllPages(
-            () => _db
-                .from(table)
-                .select('$cols, $nameColumn')
-                .inFilter('assigned_machine_id', machineIds)
-                .order('id', ascending: false),
-          );
+    final pages = await Future.wait([
+      fetchAllPages(
+        () => _db
+            .from(table)
+            .select('$cols, $nameColumn')
+            .ilike('current_location', '%basement%')
+            .order('id', ascending: false),
+      ),
+      if (machineIds.isEmpty)
+        Future.value(const <Map<String, dynamic>>[])
+      else
+        fetchAllPages(
+          () => _db
+              .from(table)
+              .select('$cols, $nameColumn')
+              .inFilter('assigned_machine_id', machineIds)
+              .order('id', ascending: false),
+        ),
+    ]);
+    final byLocation = pages[0];
+    final byMachine = pages[1];
     final seen = <int>{};
     return [
       for (final row in [...byLocation, ...byMachine])
@@ -80,10 +85,15 @@ final basementItemsProvider = FutureProvider<List<Map<String, dynamic>>>((
     ];
   }
 
+  // Each table and each lookup is independent — run them together so the
+  // basement page opens in one round trip instead of a chain of seven.
+  final kits = await Future.wait([
+    kit('probes', 'probe', 'model'),
+    kit('printers', 'printer', 'name_model'),
+    kit('parts', 'part', 'name_model'),
+  ]);
   return [
     ...machines,
-    ...await kit('probes', 'probe', 'model'),
-    ...await kit('printers', 'printer', 'name_model'),
-    ...await kit('parts', 'part', 'name_model'),
+    for (final rows in kits) ...rows,
   ];
 });

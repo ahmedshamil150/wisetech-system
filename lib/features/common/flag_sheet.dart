@@ -118,6 +118,27 @@ class _FlagColorPickerState extends State<FlagColorPicker> {
 /// Shows a dot when anything inside the box carries a flag — so a box
 /// with special cases is visible straight from the list, without
 /// opening it.
+///
+/// Built once per data change instead of scanning every probe for every
+/// box card: the Boxes tab draws one of these per box.
+final boxFlagIndexProvider =
+    Provider<Map<int, List<Map<String, dynamic>>>>((ref) {
+  final items = ref
+      .watch(inventoryProvider)
+      .maybeWhen(data: (rows) => rows, orElse: () => const <InventoryItem>[]);
+  final index = ref.watch(flagIndexProvider);
+  final byBox = <int, List<Map<String, dynamic>>>{};
+  for (final item in items) {
+    if (item.kind != 'probe') continue;
+    final boxId = item.boxId;
+    if (boxId == null || byBox.containsKey(boxId)) continue;
+    final onItem = index[flagItemKey(item.kind, item.id)] ?? const [];
+    if (onItem.isEmpty) continue;
+    byBox[boxId] = onItem;
+  }
+  return byBox;
+});
+
 class BoxFlagDot extends ConsumerWidget {
   const BoxFlagDot({super.key, required this.boxId, this.size = 9});
 
@@ -126,26 +147,19 @@ class BoxFlagDot extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final items = ref.watch(inventoryProvider).maybeWhen(
-        data: (rows) => rows, orElse: () => const <InventoryItem>[]);
-    final index = ref.watch(flagIndexProvider);
-    for (final item in items) {
-      if (item.kind != 'probe' || item.boxId != boxId) continue;
-      final onItem = index[flagItemKey(item.kind, item.id)] ?? const [];
-      if (onItem.isEmpty) continue;
-      return Tooltip(
-        message: flagLabel(onItem),
-        child: Container(
-          width: size,
-          height: size,
-          decoration: BoxDecoration(
-            color: colorFromHex('${onItem.first['color']}'),
-            shape: BoxShape.circle,
-          ),
+    final onBox = ref.watch(boxFlagIndexProvider)[boxId];
+    if (onBox == null || onBox.isEmpty) return const SizedBox.shrink();
+    return Tooltip(
+      message: flagLabel(onBox),
+      child: Container(
+        width: size,
+        height: size,
+        decoration: BoxDecoration(
+          color: colorFromHex('${onBox.first['color']}'),
+          shape: BoxShape.circle,
         ),
-      );
-    }
-    return const SizedBox.shrink();
+      ),
+    );
   }
 }
 
