@@ -70,6 +70,7 @@ Future<InventoryItem?> showPickItem(
     builder: (sheetContext) {
       var query = '';
       var adding = false;
+      var addSerial = '';
       return StatefulBuilder(
         builder: (context, setState) {
           final q = query.trim().toLowerCase();
@@ -137,29 +138,62 @@ Future<InventoryItem?> showPickItem(
                         onChanged: (value) => setState(() => query = value),
                       ),
                     ),
-                    if (canAdd)
+                    // Adding is always one tap away for an admin: the
+                    // typed serial when there is one, otherwise a blank
+                    // form. A serial that is not in stock never dead-ends.
+                    if (allowCreate)
                       Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
-                        child: OutlinedButton.icon(
-                          onPressed: () => setState(() => adding = true),
-                          icon: const Icon(Icons.add_circle_outline, size: 18),
-                          label: Text('Add “${query.trim()}” as a new item'),
-                        ),
+                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                        child: canAdd
+                            ? FilledButton.tonalIcon(
+                                onPressed: () => setState(() {
+                                  addSerial = query.trim();
+                                  adding = true;
+                                }),
+                                icon: const Icon(
+                                  Icons.add_circle_outline,
+                                  size: 18,
+                                ),
+                                label: Text(
+                                  'Add “${query.trim()}” and use it',
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              )
+                            : OutlinedButton.icon(
+                                onPressed: () => setState(() {
+                                  addSerial = '';
+                                  adding = true;
+                                }),
+                                icon: const Icon(Icons.add, size: 18),
+                                label: const Text('New item — not in stock'),
+                              ),
                       ),
                     const SizedBox(height: 8),
                   ],
                   Expanded(
                     child: adding
                         ? _NewItemForm(
-                            serial: query.trim(),
+                            serial: addSerial,
                             onCancel: () => setState(() => adding = false),
                             onCreated: (item) =>
                                 Navigator.pop(sheetContext, item),
                           )
                         : matches.isEmpty
-                        ? const EmptyState(
+                        ? EmptyState(
                             icon: Icons.search_off,
-                            message: 'Nothing matches that search.',
+                            message: q.isEmpty
+                                ? 'No items to show here.'
+                                : 'No item has “${query.trim()}” in its '
+                                    'code, model or serial.',
+                            actionLabel: canAdd
+                                ? 'Add “${query.trim()}” as a new item'
+                                : null,
+                            onAction: canAdd
+                                ? () => setState(() {
+                                    addSerial = query.trim();
+                                    adding = true;
+                                  })
+                                : null,
                           )
                         : ListView.separated(
                             padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
@@ -269,13 +303,32 @@ class _NewItemFormState extends ConsumerState<_NewItemForm> {
 
   Future<void> _loadBatches() async {
     try {
-      final rows = await db
-          .from('batches')
-          .select('id, code, letter, arrival_date, vendor_id')
-          .order('id');
+      // The current batch is the default, so an item added here needs a
+      // type, a model and a serial at most — no batch hunting.
+      final results = await Future.wait([
+        db
+            .from('batches')
+            .select('id, code, letter, arrival_date, vendor_id')
+            .order('id'),
+        db
+            .from('app_settings')
+            .select('value')
+            .eq('key', 'current_batch_id')
+            .limit(1),
+      ]);
+      final rows = results[0];
+      final setting = results[1];
+      final preferred = setting.isEmpty
+          ? null
+          : int.tryParse('${setting.first['value']}');
+      var selected = preferred;
+      if (selected == null || rows.every((row) => row['id'] != selected)) {
+        selected = rows.isEmpty ? null : rows.last['id'] as int;
+      }
       if (!mounted) return;
       setState(() {
         _batches = rows;
+        _batchId = selected;
         _loadingBatches = false;
       });
     } catch (_) {
@@ -322,7 +375,22 @@ class _NewItemFormState extends ConsumerState<_NewItemForm> {
     setState(() => _saving = true);
     try {
       final existing = await findItemBySerial(serial);
-      if (existing != null) {
+      // A sold unit may legitimately come back (buy-back or re-entry) and
+      // sold rows never appear in the picker, so they must not block the
+      // new row. Archived rows still hold the serial, so point the admin
+      // at the existing record instead of failing on the unique index.
+      if (existing != null && existing.status == 'Archived') {
+        if (!mounted) return;
+        setState(() => _saving = false);
+        showSnack(
+          context,
+          'Serial $serial is archived as ${existing.code}. Restore that '
+          'item from inventory instead.',
+          error: true,
+        );
+        return;
+      }
+      if (existing != null && existing.status != 'Sold') {
         if (!mounted) return;
         setState(() => _saving = false);
         showSnack(
@@ -421,7 +489,8 @@ class _NewItemFormState extends ConsumerState<_NewItemForm> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            'Not in old or new stock — add it here.',
+            'This serial is not in old or new stock yet. It is added to '
+            'the batch you pick and then moved with this send.',
             style: TextStyle(fontSize: 12.5, color: scheme.onSurfaceVariant),
           ),
           const SizedBox(height: 12),
@@ -502,7 +571,7 @@ class _NewItemFormState extends ConsumerState<_NewItemForm> {
                           height: 18,
                           child: CircularProgressIndicator(strokeWidth: 2),
                         )
-                      : const Text('Add and use it'),
+                      : const Text('Add to stock & use it'),
                 ),
               ),
             ],

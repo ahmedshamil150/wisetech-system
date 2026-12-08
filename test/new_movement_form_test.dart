@@ -7,6 +7,7 @@ import 'package:ultrasound_inventory/core/theme.dart';
 import 'package:ultrasound_inventory/features/auth/auth_controller.dart';
 import 'package:ultrasound_inventory/features/data/data.dart';
 import 'package:ultrasound_inventory/features/movements/movements_screen.dart';
+import 'package:ultrasound_inventory/features/old/basement_data.dart';
 
 class _FakeAuth implements AuthController {
   @override
@@ -72,6 +73,11 @@ Widget _app() {
       allItemsProvider.overrideWith((ref) async => _items),
       itemLabelsProvider.overrideWith((ref) => const <String, String>{}),
       flagsProvider.overrideWith((ref) async => const <Map<String, dynamic>>[]),
+      productsProvider.overrideWith((ref) async => const <Map<String, dynamic>>[]),
+      missingItemKeysProvider.overrideWith((ref) async => const <String>{}),
+      basementItemsProvider.overrideWith(
+        (ref) async => const <Map<String, dynamic>>[],
+      ),
       dealersProvider.overrideWith((ref) async => const <Map<String, dynamic>>[]),
       customersProvider
           .overrideWith((ref) async => const <Map<String, dynamic>>[]),
@@ -161,5 +167,31 @@ void main() {
     expect(find.widgetWithText(SwitchListTile, 'Sold'), findsNWidgets(2));
     // the new group starts plain
     expect(find.text('Sale amount (optional)'), findsOneWidget);
+  });
+
+  testWidgets('an unknown serial can be added from the movement picker',
+      (tester) async {
+    await pumpScreen(tester);
+    await tapVisible(tester, find.byTooltip('New movement'));
+    await tapVisible(tester, find.text('Choose an item'));
+
+    // an admin always has a new-item entry point, even before typing
+    expect(find.text('New item — not in stock'), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField).last, 'ZZNEW-778899');
+    await _pumpFrames(tester, 4);
+
+    // no item has that serial: the serial itself becomes the add action
+    expect(find.text('Add “ZZNEW-778899” and use it'), findsOneWidget);
+    await tapVisible(tester, find.text('Add “ZZNEW-778899” and use it'));
+
+    // the form opens with the typed serial already filled in
+    expect(
+      find.textContaining('This serial is not in old or new stock yet'),
+      findsOneWidget,
+    );
+    final serialField = tester.widget<TextField>(find.byType(TextField).last);
+    expect(serialField.controller?.text, 'ZZNEW-778899');
+    expect(find.text('Add to stock & use it'), findsOneWidget);
   });
 }

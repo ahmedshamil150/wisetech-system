@@ -1242,7 +1242,8 @@ class _MovementsScreenState extends ConsumerState<MovementsScreen> {
       messenger.showSnackBar(SnackBar(content: Text(errorMessage(error))));
       return;
     }
-    if (available.isEmpty) {
+    final canCreate = ref.read(isAdminProvider);
+    if (available.isEmpty && !canCreate) {
       if (!mounted) return;
       showSnack(context, 'Every item is already in this send.');
       return;
@@ -1251,9 +1252,14 @@ class _MovementsScreenState extends ConsumerState<MovementsScreen> {
     final picked = await showPickItem(
       context,
       items: available,
-      allowCreate: ref.read(isAdminProvider),
+      allowCreate: canCreate,
     );
     if (picked == null) return;
+    if (!mounted) return;
+    if (inSend.contains('${picked.kind}:${picked.id}')) {
+      showSnack(context, 'That item is already in this send.');
+      return;
+    }
     final additions = picked.kind == 'machine'
         ? kitFor(available, picked)
         : [picked];
@@ -2929,21 +2935,56 @@ class _NewMovementFormState extends ConsumerState<_NewMovementForm> {
   int get _itemCount =>
       _groups.fold(0, (sum, group) => sum + group.items.length);
 
+  /// Stock a picker may offer right now: current stock, Workshop, Missing
+  /// and Basement, minus sold/archived. Read fresh when the form opened
+  /// before the shared lists had resolved, so the first tap never claims
+  /// every item is already in the movement.
+  Future<List<InventoryItem>> _sendableItemsNow() async {
+    final all = await ref.read(allItemsProvider.future);
+    final missing = await ref.read(missingItemKeysProvider.future);
+    List<Map<String, dynamic>> basement = const [];
+    try {
+      basement = await ref.read(basementItemsProvider.future);
+    } catch (_) {
+      // a failed basement read never blocks normal stock
+    }
+    return sendableItems(
+      [
+        for (final item in all)
+          if (item.status != 'Sold' && item.status != 'Archived') item,
+      ],
+      basement,
+      missing,
+    );
+  }
+
   /// Picking a machine also brings its probes and printer along, into
   /// the group it was picked for.
   Future<void> _pickGroupItems(
     _GroupDraft group,
     List<InventoryItem> items,
   ) async {
+    var source = items;
+    if (source.isEmpty) {
+      try {
+        source = await _sendableItemsNow();
+      } catch (error) {
+        if (!mounted) return;
+        showSnack(context, errorMessage(error), error: true);
+        return;
+      }
+      if (!mounted) return;
+    }
     final chosen = {
       for (final other in _groups)
         for (final item in other.items) item.key,
     };
     final offered = [
-      for (final item in items)
+      for (final item in source)
         if (!chosen.contains(item.key)) item,
     ];
-    if (offered.isEmpty) {
+    final canCreate = ref.read(isAdminProvider);
+    if (offered.isEmpty && !canCreate) {
       showSnack(context, 'Every item is already in this movement.');
       return;
     }
@@ -2951,12 +2992,13 @@ class _NewMovementFormState extends ConsumerState<_NewMovementForm> {
       context,
       items: offered,
       selectedKey: group.items.isEmpty ? null : group.items.first.key,
-      allowCreate: ref.read(isAdminProvider),
+      allowCreate: canCreate,
     );
     if (picked == null) return;
+    if (!mounted) return;
     setState(() {
       final additions = picked.kind == 'machine'
-          ? kitFor(items, picked)
+          ? kitFor(source, picked)
           : [picked];
       for (final item in additions) {
         if (chosen.add(item.key)) group.items.add(item);
