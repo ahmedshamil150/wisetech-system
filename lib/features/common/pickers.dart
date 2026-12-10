@@ -20,6 +20,15 @@ int _scoreMatch(InventoryItem item, String q) {
   if (serial == q) return 6;
   if (serial.startsWith(q)) return 7;
   if (serial.contains(q)) return 8;
+  // Keyboard and label habits vary: "27 U", "27-U" and "27U" are the
+  // same machine. Comparing without separators catches those.
+  String flat(String value) => value.replaceAll(RegExp(r'[\s\-_/]'), '');
+  final flatQ = flat(q);
+  if (flatQ.isNotEmpty) {
+    if (flat(code).contains(flatQ)) return 9;
+    if (flat(name).contains(flatQ)) return 10;
+    if (flat(serial).contains(flatQ)) return 11;
+  }
   return -1;
 }
 
@@ -57,11 +66,19 @@ class _OldDataBadge extends StatelessWidget {
 /// With [allowCreate], a search that matches nothing offers to add the
 /// typed serial as a new item instead — old stock included, since the
 /// batch chosen in the form decides the side.
+///
+/// With [searchAllStock], a query the loaded list cannot answer is also
+/// sent to the database. Movement pickers use this so an item that is in
+/// stock but missing from a stale or still-loading list (a batch added
+/// after the session began, say) is still found. [excludeKeys] keeps
+/// items the caller has already used out of those extra results.
 Future<InventoryItem?> showPickItem(
   BuildContext context, {
   required List<InventoryItem> items,
   String? selectedKey,
   bool allowCreate = false,
+  bool searchAllStock = false,
+  Set<String> excludeKeys = const {},
 }) {
   return showAppSheet<InventoryItem>(
     context: context,
@@ -71,6 +88,8 @@ Future<InventoryItem?> showPickItem(
       var query = '';
       var adding = false;
       var addSerial = '';
+      // One server lookup per typed query, kept until the sheet closes.
+      final remoteCache = <String, Future<List<InventoryItem>>>{};
       return StatefulBuilder(
         builder: (context, setState) {
           final q = query.trim().toLowerCase();
@@ -96,6 +115,14 @@ Future<InventoryItem?> showPickItem(
             (item) => (item.serial ?? '').toLowerCase() == q,
           );
           final canAdd = allowCreate && q.length >= 3 && !hasSerial;
+          // No local row matched: ask the server before showing a dead
+          // end. While that lookup runs, the top add button steps aside so
+          // an item that does exist is not accidentally created twice.
+          final wantsRemote =
+              searchAllStock && q.length >= 2 && matches.isEmpty;
+          final remote = wantsRemote
+              ? remoteCache.putIfAbsent(q, () => searchStockByText(q))
+              : null;
           final screen = MediaQuery.of(context).size.height;
           final inset = MediaQuery.of(sheetContext).viewInsets.bottom;
           final height = (screen * 0.8 - inset).clamp(
@@ -141,7 +168,7 @@ Future<InventoryItem?> showPickItem(
                     // Adding is always one tap away for an admin: the
                     // typed serial when there is one, otherwise a blank
                     // form. A serial that is not in stock never dead-ends.
-                    if (allowCreate)
+                    if (allowCreate && !wantsRemote)
                       Padding(
                         padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
                         child: canAdd
@@ -178,74 +205,87 @@ Future<InventoryItem?> showPickItem(
                             onCreated: (item) =>
                                 Navigator.pop(sheetContext, item),
                           )
-                        : matches.isEmpty
-                        ? EmptyState(
-                            icon: Icons.search_off,
-                            message: q.isEmpty
-                                ? 'No items to show here.'
-                                : 'No item has “${query.trim()}” in its '
-                                    'code, model or serial.',
-                            actionLabel: canAdd
-                                ? 'Add “${query.trim()}” as a new item'
-                                : null,
-                            onAction: canAdd
-                                ? () => setState(() {
-                                    addSerial = query.trim();
-                                    adding = true;
-                                  })
-                                : null,
+                        : matches.isNotEmpty
+                        ? _resultList(
+                            context,
+                            matches,
+                            sheetContext,
+                            selectedKey,
                           )
-                        : ListView.separated(
-                            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                            itemCount: matches.length,
-                            separatorBuilder: (_, _) =>
-                                const Divider(height: 1),
-                            itemBuilder: (context, index) {
-                              final item = matches[index];
-                              final isSelected = item.key == selectedKey;
-                              return ListTile(
-                                dense: true,
-                                leading: Text(
-                                  item.kindLabel,
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    color: Theme.of(
-                                      context,
-                                    ).colorScheme.outline,
-                                  ),
-                                ),
-                                title: Row(
-                                  children: [
-                                    Flexible(
-                                      child: Text(
-                                        '${item.code}  ${item.title}',
-                                        overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(
-                                          fontWeight: FontWeight.w700,
-                                          fontSize: 14,
-                                        ),
+                        : remote != null
+                        ? FutureBuilder<List<InventoryItem>>(
+                            future: remote,
+                            builder: (context, snapshot) {
+                              if (snapshot.connectionState !=
+                                  ConnectionState.done) {
+                                return const Center(
+                                  child: Padding(
+                                    padding: EdgeInsets.all(24),
+                                    child: SizedBox(
+                                      width: 22,
+                                      height: 22,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
                                       ),
                                     ),
-                                    if (item.batch == 'BATCH-OLD') ...[
-                                      const SizedBox(width: 6),
-                                      const _OldDataBadge(),
-                                    ],
-                                  ],
-                                ),
-                                subtitle: Text(
-                                  '${item.status} · ${item.location}',
-                                ),
-                                trailing: isSelected
-                                    ? Icon(
-                                        Icons.check,
+                                  ),
+                                );
+                              }
+                              final found = [
+                                for (final item
+                                    in snapshot.data ?? const <InventoryItem>[])
+                                  if (!excludeKeys.contains(item.key)) item,
+                              ];
+                              if (found.isEmpty) {
+                                return _emptyResult(
+                                  query,
+                                  canAdd,
+                                  () => setState(() {
+                                    addSerial = query.trim();
+                                    adding = true;
+                                  }),
+                                );
+                              }
+                              return Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  Padding(
+                                    padding: const EdgeInsets.fromLTRB(
+                                      16,
+                                      0,
+                                      16,
+                                      4,
+                                    ),
+                                    child: Text(
+                                      'Found in stock',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w700,
                                         color: Theme.of(
                                           context,
-                                        ).colorScheme.primary,
-                                      )
-                                    : null,
-                                onTap: () => Navigator.pop(sheetContext, item),
+                                        ).colorScheme.onSurfaceVariant,
+                                      ),
+                                    ),
+                                  ),
+                                  Expanded(
+                                    child: _resultList(
+                                      context,
+                                      found,
+                                      sheetContext,
+                                      selectedKey,
+                                    ),
+                                  ),
+                                ],
                               );
                             },
+                          )
+                        : _emptyResult(
+                            query,
+                            canAdd,
+                            () => setState(() {
+                              addSerial = query.trim();
+                              adding = true;
+                            }),
                           ),
                   ),
                 ],
@@ -255,6 +295,64 @@ Future<InventoryItem?> showPickItem(
         },
       );
     },
+  );
+}
+
+Widget _resultList(
+  BuildContext context,
+  List<InventoryItem> rows,
+  BuildContext sheetContext,
+  String? selectedKey,
+) {
+  final scheme = Theme.of(context).colorScheme;
+  return ListView.separated(
+    padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+    itemCount: rows.length,
+    separatorBuilder: (_, _) => const Divider(height: 1),
+    itemBuilder: (context, index) {
+      final item = rows[index];
+      final isSelected = item.key == selectedKey;
+      return ListTile(
+        dense: true,
+        leading: Text(
+          item.kindLabel,
+          style: TextStyle(fontSize: 12, color: scheme.outline),
+        ),
+        title: Row(
+          children: [
+            Flexible(
+              child: Text(
+                '${item.code}  ${item.title}',
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontWeight: FontWeight.w700,
+                  fontSize: 14,
+                ),
+              ),
+            ),
+            if (item.batch == 'BATCH-OLD') ...[
+              const SizedBox(width: 6),
+              const _OldDataBadge(),
+            ],
+          ],
+        ),
+        subtitle: Text('${item.status} · ${item.location}'),
+        trailing: isSelected ? Icon(Icons.check, color: scheme.primary) : null,
+        onTap: () => Navigator.pop(sheetContext, item),
+      );
+    },
+  );
+}
+
+Widget _emptyResult(String query, bool canAdd, VoidCallback onAdd) {
+  final trimmed = query.trim();
+  return EmptyState(
+    icon: Icons.search_off,
+    message: trimmed.isEmpty
+        ? 'No items to show here.'
+        : 'No item has “$trimmed” in its code, model or serial.',
+    actionLabel: canAdd ? 'Add “$trimmed” as a new item' : null,
+    onAction: canAdd ? onAdd : null,
   );
 }
 

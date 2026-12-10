@@ -306,11 +306,7 @@ String displayStatusFor({
       if (machineStatus != null && machineStatus != 'With Machine') {
         if (machineStatus == 'With Workshop') return 'With Workshop';
         if (isBasementLocation(location)) return 'Basement';
-        const outbound = {
-          'With Customer',
-          'With Dealer',
-          'With Branch',
-        };
+        const outbound = {'With Customer', 'With Dealer', 'With Branch'};
         if (outbound.contains(machineStatus)) {
           final place = location.trim().toUpperCase();
           if (place.isNotEmpty && place != 'COMPANY') return machineStatus;
@@ -318,11 +314,7 @@ String displayStatusFor({
       }
       if (status == 'With Workshop') return 'With Workshop';
       if (isBasementLocation(location)) return 'Basement';
-      const outbound = {
-        'With Customer',
-        'With Dealer',
-        'With Branch',
-      };
+      const outbound = {'With Customer', 'With Dealer', 'With Branch'};
       if (outbound.contains(status)) {
         final place = location.trim().toUpperCase();
         if (place.isNotEmpty && place != 'COMPANY') return status;
@@ -799,39 +791,52 @@ Future<List<InventoryItem>> _loadInventory(Ref ref) async {
   final items = <InventoryItem>[
     for (final row in machines)
       if (!isBasementLocation(row['current_location']))
-        _item('machine', row,
-            codeField: 'machine_id', nameField: 'model',
-            isMissing: missingKeys.contains('machine:${row['id']}')),
+        _item(
+          'machine',
+          row,
+          codeField: 'machine_id',
+          nameField: 'model',
+          isMissing: missingKeys.contains('machine:${row['id']}'),
+        ),
     for (final row in probes)
       if (!isBasementLocation(row['current_location']) &&
           !basementMachineIds.contains(row['assigned_machine_id']))
-        _item('probe', row,
-            codeField: 'internal_id',
-            nameField: 'model',
-            machineStatus: row['assigned_machine_id'] == null
-                ? null
-                : machineStatusById[row['assigned_machine_id'] as int],
-            isMissing: missingKeys.contains('probe:${row['id']}')),
+        _item(
+          'probe',
+          row,
+          codeField: 'internal_id',
+          nameField: 'model',
+          machineStatus: row['assigned_machine_id'] == null
+              ? null
+              : machineStatusById[row['assigned_machine_id'] as int],
+          isMissing: missingKeys.contains('probe:${row['id']}'),
+        ),
     for (final row in printers)
       if (!isBasementLocation(row['current_location']) &&
           !basementMachineIds.contains(row['assigned_machine_id']))
-        _item('printer', row,
-            codeField: 'internal_id',
-            nameField: 'name_model',
-            machineStatus: row['assigned_machine_id'] == null
-                ? null
-                : machineStatusById[row['assigned_machine_id'] as int],
-            isMissing: missingKeys.contains('printer:${row['id']}')),
+        _item(
+          'printer',
+          row,
+          codeField: 'internal_id',
+          nameField: 'name_model',
+          machineStatus: row['assigned_machine_id'] == null
+              ? null
+              : machineStatusById[row['assigned_machine_id'] as int],
+          isMissing: missingKeys.contains('printer:${row['id']}'),
+        ),
     for (final row in parts)
       if (!isBasementLocation(row['current_location']) &&
           !basementMachineIds.contains(row['assigned_machine_id']))
-        _item('part', row,
-            codeField: 'internal_id',
-            nameField: 'name_model',
-            machineStatus: row['assigned_machine_id'] == null
-                ? null
-                : machineStatusById[row['assigned_machine_id'] as int],
-            isMissing: missingKeys.contains('part:${row['id']}')),
+        _item(
+          'part',
+          row,
+          codeField: 'internal_id',
+          nameField: 'name_model',
+          machineStatus: row['assigned_machine_id'] == null
+              ? null
+              : machineStatusById[row['assigned_machine_id'] as int],
+          isMissing: missingKeys.contains('part:${row['id']}'),
+        ),
   ];
   items.sort((a, b) {
     final byDate = (b.createdAt ?? DateTime(0)).compareTo(
@@ -889,29 +894,31 @@ final oldStockItemsProvider = FutureProvider<List<InventoryItem>>((ref) async {
   const fields =
       'id, serial_number, status, current_location, acquisition_date, '
       'purchase_price, vendor_id';
-  final pages = await withLoadTimeout(Future.wait([
-    fetchAllPages(
-      () => _db
-          .from('machines')
-          .select('$fields, machine_id, model')
-          .eq('batch_id', kOldBatchId)
-          .order('id', ascending: false),
-    ),
-    fetchAllPages(
-      () => _db
-          .from('probes')
-          .select('$fields, internal_id, model, box_id')
-          .eq('batch_id', kOldBatchId)
-          .order('id', ascending: false),
-    ),
-    fetchAllPages(
-      () => _db
-          .from('printers')
-          .select('$fields, internal_id, name_model')
-          .eq('batch_id', kOldBatchId)
-          .order('id', ascending: false),
-    ),
-  ]));
+  final pages = await withLoadTimeout(
+    Future.wait([
+      fetchAllPages(
+        () => _db
+            .from('machines')
+            .select('$fields, machine_id, model')
+            .eq('batch_id', kOldBatchId)
+            .order('id', ascending: false),
+      ),
+      fetchAllPages(
+        () => _db
+            .from('probes')
+            .select('$fields, internal_id, model, box_id')
+            .eq('batch_id', kOldBatchId)
+            .order('id', ascending: false),
+      ),
+      fetchAllPages(
+        () => _db
+            .from('printers')
+            .select('$fields, internal_id, name_model')
+            .eq('batch_id', kOldBatchId)
+            .order('id', ascending: false),
+      ),
+    ]),
+  );
   final machines = pages[0];
   final probes = pages[1];
   final printers = pages[2];
@@ -978,7 +985,9 @@ final itemLabelsProvider = Provider<Map<String, String>>((ref) {
   final items = ref
       .watch(inventoryProvider)
       .maybeWhen(data: (rows) => rows, orElse: () => const <InventoryItem>[]);
-  final movements = ref.watch(allMovementsProvider).maybeWhen(
+  final movements = ref
+      .watch(allMovementsProvider)
+      .maybeWhen(
         data: (rows) => rows,
         orElse: () => const <Map<String, dynamic>>[],
       );
@@ -987,9 +996,7 @@ final itemLabelsProvider = Provider<Map<String, String>>((ref) {
 
 /// Labels for the items the movement rows carry, read from the item embeds
 /// the movements query asks for. Skips a row whose item failed to embed.
-Map<String, String> labelsFromMovementRows(
-  List<Map<String, dynamic>> rows,
-) {
+Map<String, String> labelsFromMovementRows(List<Map<String, dynamic>> rows) {
   final labels = <String, String>{};
   for (final row in rows) {
     for (final kind in const ['machine', 'probe', 'printer', 'part']) {
@@ -997,11 +1004,14 @@ Map<String, String> labelsFromMovementRows(
       if (id is! int) continue;
       final item = row['${kind}s'];
       if (item is! Map) continue;
-      final code = '${item[kind == 'machine' ? 'machine_id' : 'internal_id'] ?? ''}';
-      final name = '${item[kind == 'printer' || kind == 'part' ? 'name_model' : 'model'] ?? ''}';
+      final code =
+          '${item[kind == 'machine' ? 'machine_id' : 'internal_id'] ?? ''}';
+      final name =
+          '${item[kind == 'printer' || kind == 'part' ? 'name_model' : 'model'] ?? ''}';
       final serial = '${item['serial_number'] ?? ''}';
-      labels['$kind:$id'] =
-          serial.isEmpty ? '$code  $name' : '$code  $name · $serial';
+      labels['$kind:$id'] = serial.isEmpty
+          ? '$code  $name'
+          : '$code  $name · $serial';
     }
   }
   return labels;
@@ -1025,25 +1035,27 @@ final allMovementsProvider = FutureProvider<List<Map<String, dynamic>>>((
   ref,
 ) async {
   // past 1,000 rows PostgREST would truncate the list silently
-  final rows = await withLoadTimeout(fetchAllPages(
-    () => _db
-        .from('movements')
-        .select(
-          'id, group_ref, movement_type, movement_date, to_location, from_location, '
-          'reason, notes, reference, is_demo, paid, sale_amount, sold_by, created_at, actor_id, machine_id, '
-          'probe_id, printer_id, part_id, dealer_id, customer_id, workshop_id, old_source_id, '
-          'dealers(name), customers(name), '
-          'workshops(name), profiles(display_name, username), '
-          // the item itself, so a label can be read without loading the
-          // whole old stock (8,000 rows) just to name a movement
-          'machines(machine_id, model, serial_number), '
-          'probes(internal_id, model, serial_number), '
-          'printers(internal_id, name_model, serial_number), '
-          'parts(internal_id, name_model, serial_number)',
-        )
-        .neq('movement_type', 'Legacy')
-        .order('id', ascending: false),
-  ));
+  final rows = await withLoadTimeout(
+    fetchAllPages(
+      () => _db
+          .from('movements')
+          .select(
+            'id, group_ref, movement_type, movement_date, to_location, from_location, '
+            'reason, notes, reference, is_demo, paid, sale_amount, sold_by, created_at, actor_id, machine_id, '
+            'probe_id, printer_id, part_id, dealer_id, customer_id, workshop_id, old_source_id, '
+            'dealers(name), customers(name), '
+            'workshops(name), profiles(display_name, username), '
+            // the item itself, so a label can be read without loading the
+            // whole old stock (8,000 rows) just to name a movement
+            'machines(machine_id, model, serial_number), '
+            'probes(internal_id, model, serial_number), '
+            'printers(internal_id, name_model, serial_number), '
+            'parts(internal_id, name_model, serial_number)',
+          )
+          .neq('movement_type', 'Legacy')
+          .order('id', ascending: false),
+    ),
+  );
   rows.sort((a, b) {
     final byDate = (_parseDate(b['movement_date']) ?? DateTime(0)).compareTo(
       _parseDate(a['movement_date']) ?? DateTime(0),
@@ -1268,23 +1280,28 @@ Future<void> _updateSend(
 final flagsProvider = FutureProvider<List<Map<String, dynamic>>>((ref) async {
   // flags pass 2,500 rows: a plain select silently stops at 1,000, which
   // would hide every older Missing / room flag as new ones arrive
-  final rows = await withLoadTimeout(fetchAllPages(
-    () => _db
-        .from('flags')
-        .select(
-          'id, item_kind, item_id, movement_id, repair_id, group_ref, '
-          'color, note, created_by, created_at',
-        )
-        .order('id', ascending: false),
-  ));
+  final rows = await withLoadTimeout(
+    fetchAllPages(
+      () => _db
+          .from('flags')
+          .select(
+            'id, item_kind, item_id, movement_id, repair_id, group_ref, '
+            'color, note, created_by, created_at',
+          )
+          .order('id', ascending: false),
+    ),
+  );
   return rows;
 });
 
 /// Every flag of every target, built once per flags change. Tiles and dots
 /// read this instead of rebuilding the whole index for each row.
-final flagIndexProvider =
-    Provider<Map<String, List<Map<String, dynamic>>>>((ref) {
-  final flags = ref.watch(flagsProvider).maybeWhen(
+final flagIndexProvider = Provider<Map<String, List<Map<String, dynamic>>>>((
+  ref,
+) {
+  final flags = ref
+      .watch(flagsProvider)
+      .maybeWhen(
         data: (value) => value,
         orElse: () => const <Map<String, dynamic>>[],
       );
@@ -1501,8 +1518,7 @@ Future<void> setWorkshopRoom({
       .eq('item_id', id);
   for (final flag in existing) {
     final note = '${flag['note']}'.trim();
-    if (kWorkshopRooms.contains(note) ||
-        kRetiredWorkshopRooms.contains(note)) {
+    if (kWorkshopRooms.contains(note) || kRetiredWorkshopRooms.contains(note)) {
       await deleteFlag(flag['id'] as int);
     }
   }
@@ -1684,18 +1700,20 @@ Future<void> refreshAll(WidgetRef ref) async {
 
 /// Repairs: every member can view and update them (see 0005_repairs.sql).
 final repairsProvider = FutureProvider<List<Map<String, dynamic>>>((ref) async {
-  final rows = await withLoadTimeout(_db
-      .from('repair_jobs')
-      .select(
-        'id, job_number, received_at, problem_description, repair_notes, '
-        'return_notes, status, returned_at, collected_by, customer_contact, '
-        'delivered_by, accessories_received, condition_on_arrival, '
-        'estimated_cost, final_cost, money_received, money_received_by, '
-        'created_at, customer_id, customers(name), '
-        'repair_items(id, equipment_type, name_model, serial_number, quantity), '
-        'profiles:actor_id(display_name, username)',
-      )
-      .order('id', ascending: false));
+  final rows = await withLoadTimeout(
+    _db
+        .from('repair_jobs')
+        .select(
+          'id, job_number, received_at, problem_description, repair_notes, '
+          'return_notes, status, returned_at, collected_by, customer_contact, '
+          'delivered_by, accessories_received, condition_on_arrival, '
+          'estimated_cost, final_cost, money_received, money_received_by, '
+          'created_at, customer_id, customers(name), '
+          'repair_items(id, equipment_type, name_model, serial_number, quantity), '
+          'profiles:actor_id(display_name, username)',
+        )
+        .order('id', ascending: false),
+  );
   return rows;
 });
 
@@ -1883,8 +1901,9 @@ Future<void> putProbeInBox(
   }
   final boxName = (box['name'] ?? '').toString();
   final from = probe.location;
-  final adoptBatch =
-      probe.batch == 'BATCH-OLD' ? await _currentLiveBatchId() : null;
+  final adoptBatch = probe.batch == 'BATCH-OLD'
+      ? await _currentLiveBatchId()
+      : null;
   await _writeWithOptionalBatch(
     table: 'probes',
     id: probe.id,
@@ -1916,16 +1935,14 @@ Future<void> takeProbeOutOfBox(InventoryItem probe) async {
   }
   final from = probe.location;
   final to = defaultLocationFor('Available');
-  final adoptBatch =
-      probe.batch == 'BATCH-OLD' ? await _currentLiveBatchId() : null;
+  final adoptBatch = probe.batch == 'BATCH-OLD'
+      ? await _currentLiveBatchId()
+      : null;
   await _writeWithOptionalBatch(
     table: 'probes',
     id: probe.id,
     batchId: adoptBatch,
-    values: {
-      'box_id': null,
-      'current_location': to,
-    },
+    values: {'box_id': null, 'current_location': to},
   );
   await _db.from('movements').insert({
     'movement_type': 'Unbox',
@@ -1954,8 +1971,9 @@ Future<int?> _currentLiveBatchId() async {
       .select('value')
       .eq('key', 'current_batch_id')
       .limit(1);
-  final fromSetting =
-      setting.isEmpty ? null : int.tryParse('${setting.first['value']}');
+  final fromSetting = setting.isEmpty
+      ? null
+      : int.tryParse('${setting.first['value']}');
   if (fromSetting != null && fromSetting != kOldBatchId) return fromSetting;
   final rows = await _db
       .from('batches')
@@ -2020,7 +2038,8 @@ Future<void> attachItemToMachine(
   ]);
   final machineBatch = rows[0]?['batch_id'];
   final itemBatch = rows[1]?['batch_id'];
-  final adoptBatch = itemBatch == kOldBatchId &&
+  final adoptBatch =
+      itemBatch == kOldBatchId &&
           machineBatch is int &&
           machineBatch != kOldBatchId
       ? machineBatch
@@ -2062,8 +2081,9 @@ Future<void> detachItemFromMachine(InventoryItem item) async {
   }
   final from = item.location;
   final to = defaultLocationFor('Available');
-  final adoptBatch =
-      item.batch == 'BATCH-OLD' ? await _currentLiveBatchId() : null;
+  final adoptBatch = item.batch == 'BATCH-OLD'
+      ? await _currentLiveBatchId()
+      : null;
   await _writeWithOptionalBatch(
     table: _itemTableFor(item.kind),
     id: item.id,
@@ -2089,10 +2109,7 @@ Future<void> detachItemFromMachine(InventoryItem item) async {
 /// Puts a probe onto a machine — from the box, a shelf, or another
 /// machine. The box link is cleared, the probe becomes With Machine at
 /// the machine's location, and an 'Attach' movement records the change.
-Future<void> attachProbeToMachine(
-  InventoryItem probe,
-  InventoryItem machine,
-) =>
+Future<void> attachProbeToMachine(InventoryItem probe, InventoryItem machine) =>
     attachItemToMachine(probe, machine);
 
 /// Takes a probe off its machine and leaves it free in company stock.
@@ -2111,8 +2128,9 @@ Future<void> placeProbeInStock(InventoryItem probe) async {
   }
   final from = probe.location;
   final to = defaultLocationFor('Available');
-  final adoptBatch =
-      probe.batch == 'BATCH-OLD' ? await _currentLiveBatchId() : null;
+  final adoptBatch = probe.batch == 'BATCH-OLD'
+      ? await _currentLiveBatchId()
+      : null;
   await _writeWithOptionalBatch(
     table: 'probes',
     id: probe.id,
@@ -2267,6 +2285,117 @@ Future<String> suggestedId(String kind, {String? letter}) async {
 Future<String> suggestedBatchLetter() async {
   final code = await _db.rpc('next_batch_letter');
   return code as String;
+}
+
+const _stockSelect =
+    'id, serial_number, status, current_location, acquisition_date, '
+    'assigned_machine_id, batch_id, vendor_id, purchase_price, batches(code)';
+
+InventoryItem? _stockInventoryItem(String kind, Map<String, dynamic> row) {
+  final status = '${row['status'] ?? ''}';
+  // The picker only offers stock that can actually leave the shop.
+  if (status == 'Sold' || status == 'Archived') return null;
+  final codeField = kind == 'machine' ? 'machine_id' : 'internal_id';
+  final nameField = kind == 'machine' || kind == 'probe'
+      ? 'model'
+      : 'name_model';
+  final batch = row['batches'];
+  return InventoryItem(
+    kind: kind,
+    id: row['id'] as int,
+    code: '${row[codeField] ?? ''}',
+    name: '${row[nameField] ?? ''}',
+    serial: '${row['serial_number'] ?? ''}',
+    status: status,
+    location: '${row['current_location'] ?? ''}',
+    date: '${row['acquisition_date'] ?? ''}',
+    batch: batch is Map ? '${batch['code'] ?? ''}' : null,
+    vendorId: row['vendor_id'] as int?,
+    assignedMachineId: row['assigned_machine_id'] as int?,
+    purchasePrice: (row['purchase_price'] as num?)?.toDouble(),
+  );
+}
+
+/// Last-resort search straight against the database by code, model or
+/// serial, current and old stock together.
+///
+/// The movement picker normally filters a list it already has in memory.
+/// That list can still be loading, or can belong to a session started
+/// before a batch existed, so a serial that is definitely in stock can
+/// look missing. When the in-memory list has no match, the picker asks
+/// the server directly with this instead of dead-ending.
+Future<List<InventoryItem>> searchStockByText(
+  String query, {
+  int limit = 40,
+}) async {
+  final value = query.trim();
+  // Commas and braces break PostgREST's `or=(...)` syntax, and a very
+  // short fragment would return the whole stock.
+  final clean = value.replaceAll(RegExp(r'[,()*%]'), '').trim();
+  if (clean.length < 2) return const [];
+  // "27 U" should still find code 27U, while "XARIO 200" keeps its space
+  // when matching a model. Try the code both ways.
+  final condensed = clean.replaceAll(RegExp(r'[\s\-_/]'), '');
+  final loose = '%$clean%';
+  final tight = '%${condensed.isEmpty ? clean : condensed}%';
+
+  Future<List<Map<String, dynamic>>> find(
+    String table,
+    String codeField,
+    String nameField,
+  ) {
+    return _db
+        .from(table)
+        .select('$_stockSelect, $codeField, $nameField')
+        .or(
+          '$codeField.ilike.$tight,'
+          '$codeField.ilike.$loose,'
+          '$nameField.ilike.$loose,'
+          'serial_number.ilike.$loose',
+        )
+        .limit(limit);
+  }
+
+  final pages = await Future.wait([
+    find('machines', 'machine_id', 'model'),
+    find('probes', 'internal_id', 'model'),
+    find('printers', 'internal_id', 'name_model'),
+    find('parts', 'internal_id', 'name_model'),
+  ]);
+  const kinds = ['machine', 'probe', 'printer', 'part'];
+  return [
+    for (var i = 0; i < pages.length; i++)
+      for (final row in pages[i]) ?_stockInventoryItem(kinds[i], row),
+  ];
+}
+
+/// The probes, printer and parts fitted to [machineId], read fresh.
+///
+/// A machine found through [searchStockByText] is not in the picker's
+/// loaded list, so its kit cannot be read from memory either; this keeps
+/// the "picked machine brings its probes" rule working even then.
+Future<List<InventoryItem>> attachedItemsForMachine(int machineId) async {
+  Future<List<Map<String, dynamic>>> find(
+    String table,
+    String codeField,
+    String nameField,
+  ) {
+    return _db
+        .from(table)
+        .select('$_stockSelect, $codeField, $nameField')
+        .eq('assigned_machine_id', machineId);
+  }
+
+  final pages = await Future.wait([
+    find('probes', 'internal_id', 'model'),
+    find('printers', 'internal_id', 'name_model'),
+    find('parts', 'internal_id', 'name_model'),
+  ]);
+  const kinds = ['probe', 'printer', 'part'];
+  return [
+    for (var i = 0; i < pages.length; i++)
+      for (final row in pages[i]) ?_stockInventoryItem(kinds[i], row),
+  ];
 }
 
 /// Looks for an item carrying exactly [serial] in any equipment table,

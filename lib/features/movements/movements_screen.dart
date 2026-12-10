@@ -68,12 +68,13 @@ String? sendOriginFor(WidgetRef ref, InventoryItem item) {
       missing.contains(item.key)) {
     return 'Missing items';
   }
-  bool inRows(FutureProvider<List<Map<String, dynamic>>> provider) =>
-      ref.read(provider).maybeWhen(
-            data: (rows) =>
-                rows.any((row) => '${row['kind']}:${row['id']}' == item.key),
-            orElse: () => false,
-          );
+  bool inRows(FutureProvider<List<Map<String, dynamic>>> provider) => ref
+      .read(provider)
+      .maybeWhen(
+        data: (rows) =>
+            rows.any((row) => '${row['kind']}:${row['id']}' == item.key),
+        orElse: () => false,
+      );
   if (item.status == 'With Workshop' ||
       item.machineStatus == 'With Workshop' ||
       inRows(workshopItemsProvider)) {
@@ -1230,13 +1231,17 @@ class _MovementsScreenState extends ConsumerState<MovementsScreen> {
       } catch (_) {
         // a failed basement read never blocks sending normal stock
       }
-      available = sendableItems([
-        for (final item in items)
-          if (item.status != 'Sold' &&
-              item.status != 'Archived' &&
-              !inSend.contains(item.key))
-            item,
-      ], basement, missing);
+      available = sendableItems(
+        [
+          for (final item in items)
+            if (item.status != 'Sold' &&
+                item.status != 'Archived' &&
+                !inSend.contains(item.key))
+              item,
+        ],
+        basement,
+        missing,
+      );
     } catch (error) {
       if (!mounted) return;
       messenger.showSnackBar(SnackBar(content: Text(errorMessage(error))));
@@ -1253,6 +1258,8 @@ class _MovementsScreenState extends ConsumerState<MovementsScreen> {
       context,
       items: available,
       allowCreate: canCreate,
+      searchAllStock: true,
+      excludeKeys: inSend,
     );
     if (picked == null) return;
     if (!mounted) return;
@@ -1260,9 +1267,19 @@ class _MovementsScreenState extends ConsumerState<MovementsScreen> {
       showSnack(context, 'That item is already in this send.');
       return;
     }
-    final additions = picked.kind == 'machine'
+    var additions = picked.kind == 'machine'
         ? kitFor(available, picked)
         : [picked];
+    // Picked from the server fallback: its kit is not in the loaded list,
+    // so read the probes and printer from the database as well.
+    if (picked.kind == 'machine' &&
+        !available.any((item) => item.key == picked.key)) {
+      try {
+        additions = [picked, ...await attachedItemsForMachine(picked.id)];
+      } catch (_) {
+        // a failed kit read still lets the machine itself be sent
+      }
+    }
     try {
       for (final item in additions) {
         final origin = sendOriginFor(ref, item);
@@ -2993,13 +3010,25 @@ class _NewMovementFormState extends ConsumerState<_NewMovementForm> {
       items: offered,
       selectedKey: group.items.isEmpty ? null : group.items.first.key,
       allowCreate: canCreate,
+      searchAllStock: true,
+      excludeKeys: chosen,
     );
     if (picked == null) return;
+    var additions = picked.kind == 'machine'
+        ? kitFor(source, picked)
+        : [picked];
+    // Picked from the server fallback rather than the loaded list: read
+    // its probes and printer straight from the database too.
+    if (picked.kind == 'machine' &&
+        !source.any((item) => item.key == picked.key)) {
+      try {
+        additions = [picked, ...await attachedItemsForMachine(picked.id)];
+      } catch (_) {
+        // a failed kit read still lets the machine itself be sent
+      }
+    }
     if (!mounted) return;
     setState(() {
-      final additions = picked.kind == 'machine'
-          ? kitFor(source, picked)
-          : [picked];
       for (final item in additions) {
         if (chosen.add(item.key)) group.items.add(item);
       }
@@ -3295,10 +3324,7 @@ class _NewMovementFormState extends ConsumerState<_NewMovementForm> {
     // Missing and Basement included. Sold and archived rows stay out.
     final missingKeys = ref
         .watch(missingItemKeysProvider)
-        .maybeWhen(
-          data: (keys) => keys,
-          orElse: () => const <String>{},
-        );
+        .maybeWhen(data: (keys) => keys, orElse: () => const <String>{});
     final basementRows = ref
         .watch(basementItemsProvider)
         .maybeWhen(
@@ -3310,9 +3336,7 @@ class _NewMovementFormState extends ConsumerState<_NewMovementForm> {
           .watch(allItemsProvider)
           .maybeWhen(
             data: (rows) => rows
-                .where(
-                  (i) => i.status != 'Sold' && i.status != 'Archived',
-                )
+                .where((i) => i.status != 'Sold' && i.status != 'Archived')
                 .toList(),
             orElse: () => const <InventoryItem>[],
           ),

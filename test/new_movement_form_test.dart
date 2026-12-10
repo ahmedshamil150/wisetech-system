@@ -32,55 +32,75 @@ class _FakeAuth implements AuthController {
 /// Two machines in stock, each with one probe that travels with it.
 const _items = <InventoryItem>[
   InventoryItem(
-      kind: 'machine',
-      id: 1,
-      code: 'M001',
-      name: 'NEMIO 1',
-      status: 'In Stock',
-      location: 'Warehouse'),
+    kind: 'machine',
+    id: 1,
+    code: 'M001',
+    name: 'NEMIO 1',
+    status: 'In Stock',
+    location: 'Warehouse',
+  ),
   InventoryItem(
-      kind: 'probe',
-      id: 11,
-      code: 'P001',
-      name: 'PROBE 1',
-      status: 'In Stock',
-      location: 'Warehouse',
-      assignedMachineId: 1),
+    kind: 'probe',
+    id: 11,
+    code: 'P001',
+    name: 'PROBE 1',
+    status: 'In Stock',
+    location: 'Warehouse',
+    assignedMachineId: 1,
+  ),
   InventoryItem(
-      kind: 'machine',
-      id: 2,
-      code: 'M002',
-      name: 'NEMIO 2',
-      status: 'In Stock',
-      location: 'Warehouse'),
+    kind: 'machine',
+    id: 2,
+    code: 'M002',
+    name: 'NEMIO 2',
+    status: 'In Stock',
+    location: 'Warehouse',
+  ),
   InventoryItem(
-      kind: 'probe',
-      id: 12,
-      code: 'P002',
-      name: 'PROBE 2',
-      status: 'In Stock',
-      location: 'Warehouse',
-      assignedMachineId: 2),
+    kind: 'probe',
+    id: 12,
+    code: 'P002',
+    name: 'PROBE 2',
+    status: 'In Stock',
+    location: 'Warehouse',
+    assignedMachineId: 2,
+  ),
+  InventoryItem(
+    kind: 'machine',
+    id: 3,
+    code: '27U',
+    name: 'XARIO 200',
+    status: 'In Stock',
+    location: 'Company',
+  ),
 ];
 
 Widget _app() {
   final fake = _FakeAuth();
   return ProviderScope(
     overrides: [
-      movementsProvider.overrideWith((ref) async => const <Map<String, dynamic>>[]),
-      allMovementsProvider
-          .overrideWith((ref) async => const <Map<String, dynamic>>[]),
+      movementsProvider.overrideWith(
+        (ref) async => const <Map<String, dynamic>>[],
+      ),
+      allMovementsProvider.overrideWith(
+        (ref) async => const <Map<String, dynamic>>[],
+      ),
       allItemsProvider.overrideWith((ref) async => _items),
       itemLabelsProvider.overrideWith((ref) => const <String, String>{}),
       flagsProvider.overrideWith((ref) async => const <Map<String, dynamic>>[]),
-      productsProvider.overrideWith((ref) async => const <Map<String, dynamic>>[]),
+      productsProvider.overrideWith(
+        (ref) async => const <Map<String, dynamic>>[],
+      ),
       missingItemKeysProvider.overrideWith((ref) async => const <String>{}),
       basementItemsProvider.overrideWith(
         (ref) async => const <Map<String, dynamic>>[],
       ),
-      dealersProvider.overrideWith((ref) async => const <Map<String, dynamic>>[]),
-      customersProvider
-          .overrideWith((ref) async => const <Map<String, dynamic>>[]),
+      dealersProvider.overrideWith(
+        (ref) async => const <Map<String, dynamic>>[],
+      ),
+      customersProvider.overrideWith(
+        (ref) async => const <Map<String, dynamic>>[],
+      ),
       authControllerProvider.overrideWithValue(fake),
       profileProvider.overrideWith((ref) async => {'role': 'admin'}),
     ],
@@ -113,8 +133,9 @@ void main() {
     await _pumpFrames(tester);
   }
 
-  testWidgets('the form records several groups sharing one party and date',
-      (tester) async {
+  testWidgets('the form records several groups sharing one party and date', (
+    tester,
+  ) async {
     await pumpScreen(tester);
     await tapVisible(tester, find.byTooltip('New movement'));
 
@@ -169,8 +190,9 @@ void main() {
     expect(find.text('Sale amount (optional)'), findsOneWidget);
   });
 
-  testWidgets('an unknown serial can be added from the movement picker',
-      (tester) async {
+  testWidgets('an unknown serial can be added from the movement picker', (
+    tester,
+  ) async {
     await pumpScreen(tester);
     await tapVisible(tester, find.byTooltip('New movement'));
     await tapVisible(tester, find.text('Choose an item'));
@@ -179,11 +201,12 @@ void main() {
     expect(find.text('New item — not in stock'), findsOneWidget);
 
     await tester.enterText(find.byType(TextField).last, 'ZZNEW-778899');
-    await _pumpFrames(tester, 4);
+    await _pumpFrames(tester, 8);
 
-    // no item has that serial: the serial itself becomes the add action
-    expect(find.text('Add “ZZNEW-778899” and use it'), findsOneWidget);
-    await tapVisible(tester, find.text('Add “ZZNEW-778899” and use it'));
+    // no item has that serial, locally or on the server, so the empty
+    // state offers to create it with the serial already filled in
+    expect(find.text('Add “ZZNEW-778899” as a new item'), findsOneWidget);
+    await tapVisible(tester, find.text('Add “ZZNEW-778899” as a new item'));
 
     // the form opens with the typed serial already filled in
     expect(
@@ -193,5 +216,16 @@ void main() {
     final serialField = tester.widget<TextField>(find.byType(TextField).last);
     expect(serialField.controller?.text, 'ZZNEW-778899');
     expect(find.text('Add to stock & use it'), findsOneWidget);
+  });
+
+  testWidgets('a spaced code still finds the machine', (tester) async {
+    await pumpScreen(tester);
+    await tapVisible(tester, find.byTooltip('New movement'));
+    await tapVisible(tester, find.text('Choose an item'));
+
+    // "27 U" is the same machine as 27U
+    await tester.enterText(find.byType(TextField).last, '27 U');
+    await _pumpFrames(tester, 4);
+    expect(find.text('27U  XARIO 200'), findsOneWidget);
   });
 }
