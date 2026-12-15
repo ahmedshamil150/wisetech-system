@@ -1,20 +1,38 @@
-# Ultrasound Inventory
+# Ultrasound — Inventory & Repairs
 
-Inventory, movement and repair tracking for ultrasound machines, probes, printers and parts.
-Flutter (Android + Web) with a Supabase (PostgreSQL) backend.
+Two Flutter apps (Android + Web) sharing one Supabase (PostgreSQL) backend:
 
-> This repository holds two versions of the system:
-> the current **Flutter + Supabase app** in the repository root, and the original
-> **Flask + SQLite prototype** under `app/` (see `README.legacy-flask.md`).
+| Folder | App | What it does |
+| --- | --- | --- |
+| `inventory management app/` | **WTS Inventory** | Dashboard, inventory, movements, sales, records and PDF reports. |
+| `repair management app/` | **WTS Repairs** | Repair jobs: new job, edit, send back, money, flags and filters. |
+
+Both apps sign in with the same team accounts and read/write the same live
+database. The database schema, row-level security and RPCs live in
+`supabase/migrations/` at the repository root and are **not** duplicated per app.
+
+> The original **Flask + SQLite prototype** stays under `app/` (see
+> `README.legacy-flask.md`). The repository root is the shared workspace:
+> `.git`, `supabase/`, `scripts/` and the legacy files live here.
 
 ## Features
 
-- **Dashboard** - live counts: in stock, with workshop, with dealer, in repair.
+**Inventory app**
+
+- **Dashboard** - live counts: in stock, with workshop, branch, dealer and customer; sales, sends and returns for the chosen period.
 - **Inventory** - machines, probes, printers and parts; searchable, filterable, with full per-item history.
-- **Movements** - send items to Workshop / Dealer / Customer. Picking a machine automatically takes its probes and printer along; receiving works the same way.
-- **Records** - admin-managed reference data: products, brands, customers, dealers, batches.
-- **Repairs** - anyone can log a customer machine on arrival (ours or theirs, plus its probes/printer) and mark it sent back with a date.
-- **Roles** - Administrators manage reference data and stock; Viewers read everything and can still create movements and repairs.
+- **Movements** - send items to Workshop / Dealer / Customer. Picking a machine takes its probes and printer along; receiving works the same way.
+- **Sales** - one list for imported and recorded sales, with sold sends.
+- **Records** - admin-managed reference data: products, brands, customers, dealers, batches, boxes and flags.
+- **Reports** - admin PDF reports for stock, movements, sales and boxes.
+- **Roles** - Administrators manage reference data and stock; Viewers read everything and can still record movements.
+
+**Repair app**
+
+- **Repair jobs** - who sent it, received date, items (from stock or typed in), problem and status.
+- **Send back** - return date, who collected it, notes and money received.
+- **Flags** - colour + note on a job, from the shared flag library.
+- **Filters** - state, item type, money, date range and flagged-only.
 
 ## Tech
 
@@ -24,35 +42,43 @@ Flutter (Android + Web) with a Supabase (PostgreSQL) backend.
 
 ## Setup
 
-```bash
+Run commands inside the app folder you are working on:
+
+```powershell
+cd "inventory management app"
 flutter pub get
 flutter run            # Android / device
-flutter build web      # web bundle in build/web
-flutter build apk      # Android APK
+
+cd "..\repair management app"
+flutter pub get
+flutter run
 ```
 
-Backend settings live in `lib/core/config.dart` (Supabase URL + publishable anon key, safe to ship).
-`.env` holds the service-role key and database password for the maintenance scripts - it is git-ignored.
+Backend settings live in each app's `lib/core/config.dart` (Supabase URL +
+publishable anon key, safe to ship). Each app's `.env` holds the service-role
+key, database password and R2 credentials for maintenance scripts - it is
+git-ignored.
 
 ## Deploy
 
-- Android: `build/app/outputs/flutter-apk/app-release.apk`.
-- Web: `web-dist/` holds the built site (see below).
+**Inventory app**
 
-### Web on Vercel
+- Android: `inventory management app/build/app/outputs/flutter-apk/app-release.apk`.
+- Web: `inventory management app/web-dist/` is the committed web build, and
+  `inventory management app/vercel.json` points Vercel at it.
 
-`web-dist/` is the committed web build and `vercel.json` points Vercel at it,
-so the repo imports with **no build settings**:
+**Repair app**
 
-1. In Vercel: *Add New... -> Project -> Import Git Repository* -> pick `wisetech-system`.
-2. Leave every setting as-is (Framework: Other, no build command, output `web-dist`) -> **Deploy**.
+- Android: `repair management app/build/app/outputs/flutter-apk/app-release.apk`.
+- Web: build output goes to `repair management app/build/web` (not committed yet).
 
-After any code change, refresh the committed build before pushing:
+After any code change, refresh the committed inventory web build before pushing:
 
 ```powershell
-flutter build web --release
+cd "inventory management app"
+flutter build web --release --no-wasm-dry-run
 Remove-Item web-dist -Recurse -Force
 Copy-Item build\web web-dist -Recurse
+Remove-Item web-dist\flutter_service_worker.js -Force
 git add -A; git commit -m "Update web build"; git push
 ```
-
