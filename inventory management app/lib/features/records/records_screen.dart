@@ -98,9 +98,9 @@ class _RecordsScreenState extends ConsumerState<RecordsScreen>
                     ),
                   ),
                 ),
-                // the page's round add button, the same one Inventory,
-                // Movements and Repairs carry; it adds the record of the
-                // tab you are looking at
+                // the page's round add button, the same one Inventory
+                // and Movements carry; it adds the record of the tab you
+                // are looking at
                 if (isAdmin)
                   Positioned(
                     right: 16,
